@@ -17,7 +17,11 @@ export const createItemBody = z.object({
   amount: money("Amount per payment must be more than 0 and not more than the price."),
   start: isoDate("Choose a start date."),
   /** Optional: an item always belongs to its customer's rider; if given it must match. */
-  riderId: prefixedId(riderId, "Assign a rider.").optional(),
+  riderId: prefixedId(riderId, "Assign a rider.")
+    .optional()
+    .describe(
+      "Read-only / derived from the customer's assigned rider. Omit this field or pass the customer's current riderId; to change riders, reassign the customer via PATCH /customers/{id}/rider.",
+    ),
 });
 
 export const listItemsQuery = z.object({

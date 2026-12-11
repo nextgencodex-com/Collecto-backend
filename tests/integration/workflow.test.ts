@@ -24,7 +24,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("a day in the shop", () => {
 
   beforeAll(async () => {
     await prisma.$executeRawUnsafe(
-      `TRUNCATE "RefreshToken","Notification","AuditEntry","Closing","Extension","Payment","Item","Customer","Product","Shop","User" RESTART IDENTITY CASCADE`,
+      `TRUNCATE "PaymentIdempotency","RefreshToken","Notification","AuditEntry","Closing","Extension","Payment","Item","Customer","Product","Shop","User" RESTART IDENTITY CASCADE`,
     );
     await createOwner({
       name: "Olive Owner",

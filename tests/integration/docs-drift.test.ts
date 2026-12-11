@@ -135,7 +135,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
           phone: "0712223333",
           area: "Galle",
           username: "docrider",
-          password: "abcd",
+          password: "Rider#2026",
         }),
       );
       conforms(

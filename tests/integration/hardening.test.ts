@@ -175,7 +175,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("hardening", () => {
           phone: `07100000${String(n).padStart(2, "0")}`,
           area: "Galle",
           username,
-          password: "abcd",
+          password: "Rider#2026",
         });
     const tokens = { owner: "" };
     beforeAll(async () => {

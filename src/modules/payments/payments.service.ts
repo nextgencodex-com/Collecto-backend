@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { inTransaction } from "../../config/database.js";
+import type { Prisma } from "../../generated/prisma/client.js";
 import { fromPaise, toPaise } from "../../domain/schedule.js";
 import type { AuthUser } from "../../types/express.js";
 import { nowHHmm, toDbDate, today } from "../../utils/dates.js";
@@ -12,8 +14,16 @@ import * as items from "../items/items.repository.js";
 import * as notifications from "../notifications/notifications.repository.js";
 import * as repo from "./payments.repository.js";
 
+/** Guard window for rapid double-taps when the client does not supply an Idempotency-Key. */
+const DUPLICATE_TAP_WINDOW_MS = 5_000;
+
 const txnId = (date: string, seq: number) =>
   "TX" + date.replace(/-/g, "").slice(2) + "-" + String(seq).padStart(4, "0");
+
+const hashPaymentRequest = (custId: number, ids: number[], wanted: ReadonlyMap<number, number>) =>
+  createHash("sha256")
+    .update(JSON.stringify({ customerId: custId, lines: ids.map((id) => [id, wanted.get(id)!]) }))
+    .digest("hex");
 
 /** The receipt the rider app shows after collecting (matches the frontend's LastTx). */
 export interface Receipt {
@@ -30,20 +40,38 @@ export interface Receipt {
 export async function record(
   rider: AuthUser,
   input: { customerId: number; lines: { itemId: number; amount: number }[] },
-) {
-  const customer = await customers.findById(input.customerId, rider.id); // own customers only
-  if (!customer) throw new HttpError(404, "Customer not found.");
-
+  idempotencyKey?: string,
+): Promise<{ receipt: Receipt; replayed: boolean }> {
   // Several lines for the same item are one payment against that item's balance.
   const wanted = new Map<number, number>();
   for (const l of input.lines)
     wanted.set(l.itemId, (wanted.get(l.itemId) ?? 0) + toPaise(l.amount));
   const ids = [...wanted.keys()].sort((a, b) => a - b);
+  const requestHash =
+    idempotencyKey !== undefined ? hashPaymentRequest(input.customerId, ids, wanted) : undefined;
+
+  const customer = await customers.findById(input.customerId, rider.id); // own customers only
+  if (!customer) throw new HttpError(404, "Customer not found.");
 
   const date = today();
+  const dbDate = toDbDate(date);
   const time = nowHHmm();
 
-  const { rows, itemByid } = await inTransaction(async (tx) => {
+  return inTransaction(async (tx) => {
+    if (idempotencyKey !== undefined) {
+      await repo.lockIdempotency(rider.id, idempotencyKey, tx);
+      const existing = await repo.findIdempotency(rider.id, idempotencyKey, tx);
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new HttpError(
+            409,
+            "This Idempotency-Key was already used for a different payment request.",
+          );
+        }
+        return { receipt: existing.receipt as unknown as Receipt, replayed: true };
+      }
+    }
+
     await repo.lockItems(ids, tx);
     const found = await items.findForCustomer(input.customerId, ids, tx);
     if (found.length !== ids.length)
@@ -62,6 +90,22 @@ export async function record(
         );
     }
 
+    if (
+      idempotencyKey === undefined &&
+      (await repo.hasRecentDuplicatePayment(
+        {
+          riderId: rider.id,
+          customerId: input.customerId,
+          date: dbDate,
+          wanted,
+          since: new Date(Date.now() - DUPLICATE_TAP_WINDOW_MS),
+        },
+        tx,
+      ))
+    ) {
+      throw new HttpError(409, "Duplicate payment ignored. This payment was just recorded.");
+    }
+
     const seqs = await repo.nextIds(ids.length, tx);
     const created = await repo.createMany(
       ids.map((itemId, k) => ({
@@ -71,7 +115,7 @@ export async function record(
         customerId: input.customerId,
         riderId: rider.id,
         amount: dec(wanted.get(itemId)!),
-        date: toDbDate(date),
+        date: dbDate,
         time,
       })),
       tx,
@@ -85,24 +129,41 @@ export async function record(
       },
       tx,
     );
-    return { rows: created, itemByid: new Map(found.map((i) => [i.id, i])) };
-  });
 
-  const receipt: Receipt = {
-    cust: customer.name,
-    custId: customerId.format(customer.id),
-    phone: customer.phone,
-    total: fromPaise(rows.reduce((a, p) => a + toPaise(p.amount), 0)),
-    time,
-    date,
-    rider: rider.name,
-    lines: rows.map((p) => ({
-      txn: p.txn,
-      item: `${itemByid.get(p.itemId)!.code} · ${itemByid.get(p.itemId)!.name}`,
-      amount: num(p.amount),
-    })),
-  };
-  return receipt;
+    const itemById = new Map(found.map((i) => [i.id, i]));
+    const receipt: Receipt = {
+      cust: customer.name,
+      custId: customerId.format(customer.id),
+      phone: customer.phone,
+      total: fromPaise(rowsTotalPaise(created)),
+      time,
+      date,
+      rider: rider.name,
+      lines: created.map((p) => ({
+        txn: p.txn,
+        item: `${itemById.get(p.itemId)!.code} · ${itemById.get(p.itemId)!.name}`,
+        amount: num(p.amount),
+      })),
+    };
+
+    if (idempotencyKey !== undefined && requestHash !== undefined) {
+      await repo.saveIdempotency(
+        {
+          riderId: rider.id,
+          key: idempotencyKey,
+          requestHash,
+          receipt: receipt as unknown as Prisma.InputJsonValue,
+        },
+        tx,
+      );
+    }
+
+    return { receipt, replayed: false };
+  });
+}
+
+function rowsTotalPaise(rows: { amount: Prisma.Decimal }[]): number {
+  return rows.reduce((a, p) => a + toPaise(p.amount), 0);
 }
 
 export async function correct(

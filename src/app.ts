@@ -21,7 +21,9 @@ export function createApp() {
   if (env.DOCS_ENABLED) app.use("/api/docs", docsRoutes());
   // Cross-origin resource policy relaxed so the frontend origin can load uploaded images.
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
-  app.use(cors({ origin: env.CORS_ORIGINS, credentials: true }));
+  app.use(
+    cors({ origin: env.CORS_ORIGINS, credentials: true, exposedHeaders: ["Idempotent-Replay"] }),
+  );
   app.use(express.json({ limit: "100kb" }));
   app.use(cookieParser());
   // Uploaded photos have random names and never change, so they can be cached for good.
