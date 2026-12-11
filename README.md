@@ -38,6 +38,14 @@ Rules the code follows:
   path; files are served publicly under `/uploads`.
 - **Roles:** one owner (always user id 0) and any number of riders (ids 1, 2, 3 … without gaps). Riders only
   ever see their own customers and the payments on them or collected by them.
+- **Item rider invariant:** an instalment item always belongs to its customer's assigned rider (`riderId` on
+  `POST /items` is derived/read-only; reassigning a customer via `PATCH /customers/{id}/rider` moves all of
+  their items together).
+- **Duplicate-payment protection:** `POST /payments` supports an `Idempotency-Key` header (or `idempotencyKey`
+  body field) that replays the original receipt on retry, plus a 5-second rapid double-tap guard when no key
+  is supplied.
+- **Passwords:** owner and rider passwords require at least 8 characters (letters plus a number/symbol, or a
+  12+ character passphrase) and reject common or predictable passwords such as `1234`.
 
 ## Prerequisites
 

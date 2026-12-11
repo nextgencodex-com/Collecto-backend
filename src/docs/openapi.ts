@@ -19,6 +19,7 @@ import { createItemBody, listItemsQuery } from "../modules/items/items.schema.js
 import { listNotificationsQuery } from "../modules/notifications/notifications.schema.js";
 import {
   correctPaymentBody,
+  idempotencyKeySchema,
   idParam as paymentIdParam,
   listPaymentsQuery,
   recordPaymentsBody,
@@ -203,6 +204,7 @@ interface Doc {
   auth: Auth;
   params?: z.ZodObject;
   query?: z.ZodObject;
+  headers?: z.ZodObject;
   body?: ZodType;
   multipart?: boolean;
   response?: ZodType;
@@ -240,6 +242,7 @@ function doc(d: Doc) {
     request: {
       params: d.params,
       query: d.query,
+      headers: d.headers,
       body: d.multipart
         ? {
             required: true,
@@ -542,7 +545,8 @@ doc({
   method: "post",
   path: "/items",
   tag: "Items",
-  summary: "Sell a product on instalments (decrements stock)",
+  summary:
+    "Sell a product on instalments (decrements stock; item rider is always the customer's assigned rider)",
   auth: "owner",
   body: createItemBody,
   response: ok(Item),
@@ -564,12 +568,19 @@ doc({
   method: "post",
   path: "/payments",
   tag: "Payments",
-  summary: "Record payments for a customer; overpayment is rejected",
+  summary: "Record payments for a customer; overpayment and duplicate double-taps are rejected",
   auth: "rider",
+  headers: z.object({
+    "Idempotency-Key": idempotencyKeySchema
+      .optional()
+      .describe(
+        "Optional unique key per payment submission; replays return the original receipt instead of charging twice.",
+      ),
+  }),
   body: recordPaymentsBody,
   response: ok(Receipt),
   status: 201,
-  errors: [404],
+  errors: [404, 409],
 });
 doc({
   method: "get",

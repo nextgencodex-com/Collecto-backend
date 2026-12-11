@@ -2,7 +2,7 @@ import { inTransaction } from "../../config/database.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { ownerDto, riderDto } from "../../utils/dto.js";
 import { HttpError } from "../../utils/http.js";
-import { hashPassword } from "../../utils/password.js";
+import { hashPassword, validateStrongPassword } from "../../utils/password.js";
 import { removeImage, saveImage } from "../../utils/uploads.js";
 import * as repo from "./riders.repository.js";
 
@@ -41,6 +41,13 @@ export async function update(
 ) {
   const rider = await repo.findRider(id);
   if (!rider) throw notFound();
+  if (input.password !== undefined) {
+    const pwErr = validateStrongPassword(input.password, {
+      username: input.username ?? rider.username,
+      phone: input.phone ?? rider.phone ?? undefined,
+    });
+    if (pwErr) throw new HttpError(422, pwErr, [{ path: "password", message: pwErr }]);
+  }
   if (input.username && (await repo.usernameTaken(input.username, id)))
     throw new HttpError(409, "This username is already taken.");
   if (input.phone && (await repo.phoneTaken(input.phone, id)))

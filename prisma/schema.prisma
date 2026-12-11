@@ -51,8 +51,9 @@ model User {
   payments      Payment[]
   closings      Closing[]
   extensions    Extension[]
-  notifications Notification[]
-  audits        AuditEntry[]
+  notifications        Notification[]
+  audits               AuditEntry[]
+  paymentIdempotencies PaymentIdempotency[]
 
   @@index([role, active])
 }
@@ -225,4 +226,18 @@ model Extension {
   reason     String
 
   @@index([customerId, until])
+}
+
+/// Idempotency records for POST /payments so rapid double-taps or network retries never charge twice.
+model PaymentIdempotency {
+  id          Int      @id @default(autoincrement())
+  riderId     Int
+  rider       User     @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  key         String
+  requestHash String
+  receipt     Json
+  createdAt   DateTime @default(now())
+
+  @@unique([riderId, key])
+  @@index([createdAt])
 }

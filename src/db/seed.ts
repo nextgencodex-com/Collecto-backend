@@ -354,7 +354,7 @@ export async function seedDatabase(
   ]);
 
   await prisma.$executeRawUnsafe(
-    `TRUNCATE "RefreshToken","Notification","AuditEntry","Closing","Extension","Payment","Item","Customer","Product","Shop","User" RESTART IDENTITY CASCADE`,
+    `TRUNCATE "PaymentIdempotency","RefreshToken","Notification","AuditEntry","Closing","Extension","Payment","Item","Customer","Product","Shop","User" RESTART IDENTITY CASCADE`,
   );
 
   await prisma.shop.create({
@@ -463,6 +463,7 @@ export async function seedDatabase(
       date: toDbDate(p.date),
       time: p.time,
       status: p.corrected ? ("CORRECTED" as const) : ("COMPLETED" as const),
+      createdAt: atLocal(p.date, p.time),
     })),
   });
 

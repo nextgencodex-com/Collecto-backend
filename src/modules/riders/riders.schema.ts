@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { riderId } from "../../utils/ids.js";
+import { strongPasswordSchema, validateStrongPassword } from "../../utils/password.js";
 import { formatPhone } from "../../utils/phone.js";
 import { prefixedId } from "../../utils/schemas.js";
 
@@ -18,20 +19,31 @@ const username = z
     /^[a-z0-9._-]{3,50}$/,
     "Username must be at least 3 characters (letters, numbers, . _ -).",
   );
-const password = z.string().min(4, "Password must be at least 4 characters.").max(200);
+const password = strongPasswordSchema;
 
-export const createRiderBody = z.object({
-  name,
-  phone,
-  area,
-  username,
-  password,
-  active: z.boolean().default(true),
-});
+export const createRiderBody = z
+  .object({
+    name,
+    phone,
+    area,
+    username,
+    password,
+    active: z.boolean().default(true),
+  })
+  .superRefine((b, ctx) => {
+    const err = validateStrongPassword(b.password, { username: b.username, phone: b.phone });
+    if (err) ctx.addIssue({ code: "custom", path: ["password"], message: err });
+  });
 
 export const updateRiderBody = z
   .object({ name, phone, area, username, password, active: z.boolean() })
   .partial()
-  .refine((b) => Object.keys(b).length > 0, "Nothing to update.");
+  .refine((b) => Object.keys(b).length > 0, "Nothing to update.")
+  .superRefine((b, ctx) => {
+    if (b.password !== undefined) {
+      const err = validateStrongPassword(b.password, { username: b.username, phone: b.phone });
+      if (err) ctx.addIssue({ code: "custom", path: ["password"], message: err });
+    }
+  });
 
 export const idParam = z.object({ id: prefixedId(riderId, "Rider not found.") });

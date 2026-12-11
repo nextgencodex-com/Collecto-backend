@@ -114,12 +114,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("modules", () => {
           })
         ).status,
       ).toBe(422);
+      for (const weakPassword of ["1234", "abcd", "12345678", "password123", "tester1234"]) {
+        const badPw = await api("post", "/riders", owner).send({
+          name: "Test Rider",
+          phone: "0711112222",
+          area: "Galle",
+          username: "Tester",
+          password: weakPassword,
+        });
+        expect(badPw.status, weakPassword).toBe(422);
+      }
       const created = await api("post", "/riders", owner).send({
         name: "Test Rider",
         phone: "0711112222",
         area: "Galle",
         username: "Tester",
-        password: "abcd",
+        password: "Rider#2026",
       });
       expect(created.status).toBe(201);
       expect(created.body.data).toMatchObject({
@@ -133,14 +143,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("modules", () => {
         phone: "0711112223",
         area: "x",
         username: "tester",
-        password: "abcd",
+        password: "Rider#2026",
       });
       expect(dup.status).toBe(409);
 
       const agent = request.agent(app);
       await agent
         .post("/api/v1/auth/login")
-        .send({ role: "rider", username: "tester", password: "abcd", remember: true });
+        .send({ role: "rider", username: "tester", password: "Rider#2026", remember: true });
       const id = created.body.data.id as string;
       const off = await api("patch", `/riders/${id}`, owner).send({ active: false });
       expect(off.body.data.active).toBe(false);
@@ -149,7 +159,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("modules", () => {
         (
           await request(app)
             .post("/api/v1/auth/login")
-            .send({ role: "rider", username: "tester", password: "abcd" })
+            .send({ role: "rider", username: "tester", password: "Rider#2026" })
         ).status,
       ).toBe(403);
       expect((await api("patch", "/riders/R999", owner).send({ active: true })).status).toBe(404);
@@ -402,6 +412,38 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("modules", () => {
       ]);
       expect(r.status).toBe(422);
       expect(await prisma.payment.count()).toBe(before);
+    });
+
+    it("prevents duplicate payments on rapid double-taps and replays Idempotency-Key retries (BUG-CLT-001)", async () => {
+      const startCount = await prisma.payment.count({ where: { itemId: 2 } });
+
+      // 1) With Idempotency-Key: concurrent double-tap creates one payment and replays the same receipt
+      const idemKey = "idem-c102-double-tap-001";
+      const sendIdem = () =>
+        api("post", "/payments", kasun)
+          .set("Idempotency-Key", idemKey)
+          .send({ customerId: "C102", lines: [{ itemId: "IT2", amount: 25 }] });
+      const [a, b] = await Promise.all([sendIdem(), sendIdem()]);
+      expect([a.status, b.status]).toEqual([201, 201]);
+      expect(a.body.data).toEqual(b.body.data);
+      expect(
+        [a.headers["idempotent-replay"], b.headers["idempotent-replay"]].filter(Boolean),
+      ).toEqual(["true"]);
+      expect(await prisma.payment.count({ where: { itemId: 2 } })).toBe(startCount + 1);
+
+      // Reusing the same Idempotency-Key for a different amount is rejected with 409
+      const mismatch = await api("post", "/payments", kasun)
+        .set("Idempotency-Key", idemKey)
+        .send({ customerId: "C102", lines: [{ itemId: "IT2", amount: 30 }] });
+      expect(mismatch.status).toBe(409);
+
+      // 2) Without Idempotency-Key: rapid double-tap within 5s window creates one payment and rejects the second with 409
+      const [tap1, tap2] = await Promise.all([
+        pay(kasun, "C102", [{ itemId: "IT2", amount: 15 }]),
+        pay(kasun, "C102", [{ itemId: "IT2", amount: 15 }]),
+      ]);
+      expect([tap1.status, tap2.status].sort()).toEqual([201, 409]);
+      expect(await prisma.payment.count({ where: { itemId: 2 } })).toBe(startCount + 2);
     });
 
     it("never overpays under concurrency: two requests for the full balance, one wins", async () => {

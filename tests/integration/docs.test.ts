@@ -55,6 +55,16 @@ describe("API documentation", () => {
     expect(pay.security).toEqual([{ bearerAuth: [] }]);
     expect(pay.responses).toHaveProperty("201");
     expect(pay.responses).toHaveProperty("403");
+    expect(pay.responses).toHaveProperty("409");
+    expect(
+      pay.parameters?.some(
+        (p: { in: string; name: string }) =>
+          p.in === "header" && p.name.toLowerCase() === "idempotency-key",
+      ),
+    ).toBe(true);
+    const addItemProps =
+      body.paths["/items"].post.requestBody.content["application/json"].schema.properties;
+    expect(addItemProps.riderId.description).toMatch(/read-only/i);
     expect(
       body.paths["/riders/{id}/photo"].put.requestBody.content["multipart/form-data"],
     ).toBeDefined();
